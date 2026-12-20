@@ -38,8 +38,10 @@ FlowDesk follows a strict layered modular architecture separating HTTP transport
 
 ## 3. Database Migration Status
 
-- **SQL Files & Migrations:** **COMPLETED** (`supabase/schema.sql`, `supabase/migrations/202612200001_initial_schema.sql`, `202612200002_triggers_and_functions.sql`, `202612200003_rls_and_security.sql`, `supabase/seed.sql`).
-- **Live Supabase Deployment:** **NEEDS CONFIGURATION** — No Supabase CLI (`supabase`), Supabase MCP integration, or `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` credentials exist in this environment. Schema and seed SQL have been validated for syntax/structure and hash correctness locally, but have not yet been executed against a live Supabase project.
+- **SQL Files & Migrations:** **COMPLETED** (`supabase/schema.sql`, `supabase/migrations/202612200001_initial_schema.sql`, `202612200002_triggers_and_functions.sql`, `202612200003_rls_and_security.sql`, `202612200004_harden_security_definer.sql`, `supabase/seed.sql`).
+- **Live Supabase Deployment:** **VERIFIED** — All 4 migrations (`initial_schema`, `triggers_and_functions`, `rls_and_security`, `harden_security_definer`) and `seed.sql` were executed against Supabase project **`ohpprmjpigcjejdpinwx`** (`https://ohpprmjpigcjejdpinwx.supabase.co`, PostgreSQL 17, `eu-west-1`).
+  - Verified all 6 tables (`users`: 3 rows, `projects`: 4 rows, `tasks`: 10 rows, `task_comments`: 6 rows, `invoices`: 4 rows, `invoice_items`: 9 rows), 24 indexes, automatic `progress_percentage` trigger (`25.00%` / `100.00%`), `get_dashboard_stats()` RPC (`total_paid_revenue: 4400`, `total_unpaid_revenue: 8811`), and **0 Security Advisor lints**.
+  - *Remaining backend config:* Copy `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` from the Supabase Dashboard into local `.env` / Render environment variables so the Express server connects directly.
 
 ---
 
@@ -84,7 +86,7 @@ Executed via `npm test` (`node --import ./tests/helpers/testEnv.js --test tests/
 
 ## 7. Known Limitations
 
-1. Live Supabase PostgreSQL triggers (`recalculate_project_progress`, `update_updated_at_column`), RLS policies, and RPCs (`create_invoice_with_items`, `replace_invoice_items`, `get_dashboard_stats`) have not been executed against a live Supabase instance yet due to missing credentials.
+1. While the live Supabase PostgreSQL database (`ohpprmjpigcjejdpinwx`) is migrated, seeded, and verified via SQL/RPC, the local Node.js Express server's `.env` file does not have `SUPABASE_SERVICE_ROLE_KEY` populated yet (the MCP server intentionally does not expose `service_role` keys).
 2. GitHub remote push (`FlowDesk-Backend_AlchemistDigitalSolution`) and Render cloud deployment have not been executed because `gh` / `render` CLIs and account credentials are not configured in this workspace.
 3. Minor status-code difference between services when an admin references a nonexistent `client_id`: `projectsService` returns `400 CLIENT_NOT_FOUND` while `invoicesService` returns `404 CLIENT_NOT_FOUND`.
 
@@ -92,9 +94,9 @@ Executed via `npm test` (`node --import ./tests/helpers/testEnv.js --test tests/
 
 ## 8. Remaining Manual Configuration
 
-1. **Supabase:** Create/select a Supabase project, run `supabase/migrations/*.sql` (or `supabase/schema.sql`) followed by `supabase/seed.sql` in the Supabase SQL Editor (or via `supabase db push`), and copy `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
+1. **Local / Render Environment:** Copy `SUPABASE_URL` (`https://ohpprmjpigcjejdpinwx.supabase.co`), `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` from Supabase Dashboard -> Project Settings -> API into `.env` (for local run) and Render environment variables.
 2. **GitHub:** Create public repository `FlowDesk-Backend_AlchemistDigitalSolution`, add remote `origin`, and push `main`.
-3. **Render:** Connect the GitHub repository using `render.yaml` (Blueprint) or a Web Service (`npm ci` / `npm start`, health check `/health`), configure `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `JWT_SECRET`, `CORS_ORIGIN`, and `TAX_RATE`, then verify `GET /health` and `GET /docs`.
+3. **Render:** Connect the GitHub repository using `render.yaml` (Blueprint) or a Web Service (`npm ci` / `npm start`, health check `/health`), configure the environment variables, then verify `GET /health` and `GET /docs`.
 
 ---
 
