@@ -1,0 +1,2022 @@
+openapi: 3.0.3
+info:
+  title: FlowDesk API
+  version: 1.0.0
+  description: |
+    REST API for **FlowDesk** — a Client Portal, Project Tracker & Invoice Management Platform.
+
+    ### Authentication & Authorization
+    - **JWT Bearer Authentication**: Obtain a token via `POST /api/auth/login` or `POST /api/auth/register` and pass `Authorization: Bearer <token>`.
+    - **Role-Based Access Control (RBAC)**:
+      - `admin`: Full access across all clients, projects, tasks, comments, invoices, and dashboard statistics.
+      - `client`: Strictly scoped to their own projects, tasks under their projects, comments on those tasks, and their own invoices. Public registration always assigns `client`.
+
+    ### Server-Side Integrity Rules
+    - `projects.progress_percentage` is automatically computed from task completion (`completed / total * 100`) and cannot be supplied by clients.
+    - Invoice `invoice_number`, `line_total`, `subtotal`, `tax_amount`, and `total_amount` are strictly calculated server-side (`tax_rate` defaults to `TAX_RATE` env var, overridable by admin between `0` and `1`).
+    - Stale `sent` invoices with `due_date < today (UTC)` are automatically synchronized to `overdue` on read.
+    - `paid` invoices are immutable and cannot be edited or deleted.
+
+    ### Rate Limiting
+    - Global `/api/*` rate limit: `RATE_LIMIT_MAX_REQUESTS` (default `100`) requests per `RATE_LIMIT_WINDOW_MS` (default `900000` ms / 15 min).
+    - Auth `/api/auth/register` & `/api/auth/login`: `AUTH_RATE_LIMIT_MAX_REQUESTS` (default `20`) requests per window.
+servers:
+  - url: http://localhost:5000
+    description: Local development server
+  - url: https://flowdesk-backend.onrender.com
+    description: Render production server (pending deployment)
+tags:
+  - name: Health
+    description: Service health and database connectivity checks
+  - name: Authentication
+    description: User registration, login, and profile retrieval
+  - name: Projects
+    description: Project management and client-scoped project tracking
+  - name: Tasks
+    description: Project task management and status transitions
+  - name: Comments
+    description: Task discussion comments
+  - name: Invoices
+    description: Invoice lifecycle, line items, and server-side financial calculations
+  - name: Dashboard
+    description: Admin-only executive summary metrics
+
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Check API and database health
+      description: Verifies Express server availability and Supabase PostgreSQL connectivity. Public endpoint (no authentication required).
+      responses:
+        '200':
+          description: Service and database are healthy
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/HealthPayload'
+              example:
+                success: true
+                message: FlowDesk API is healthy
+                data:
+                  status: ok
+                  service: flowdesk-backend
+                  environment: development
+                  timestamp: '2026-12-20T12:00:00.000Z'
+                  uptimeSeconds: 142
+                  database:
+                    status: connected
+        '503':
+          description: Service degraded due to database connectivity failure
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: false
+                  message:
+                    type: string
+                    example: FlowDesk API database connectivity check failed
+                  data:
+                    $ref: '#/components/schemas/HealthPayload'
+              example:
+                success: false
+                message: FlowDesk API database connectivity check failed
+                data:
+                  status: degraded
+                  service: flowdesk-backend
+                  environment: production
+                  timestamp: '2026-12-20T12:00:00.000Z'
+                  uptimeSeconds: 12
+                  database:
+                    status: disconnected
+                    message: Database connection unavailable
+
+  /api/auth/register:
+    post:
+      tags:
+        - Authentication
+      summary: Register a new client account
+      description: |
+        Public registration endpoint. Always creates the user with the `client` role.
+        Supplying a `role` property in the request body is explicitly rejected with `403 Forbidden` (`ROLE_ESCALATION_FORBIDDEN`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              full_name: Elena Rostova
+              email: elena@example.com
+              password: StrongPassword123!
+      responses:
+        '201':
+          description: Account registered successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthPayload'
+              example:
+                success: true
+                message: Account registered successfully
+                data:
+                  user:
+                    id: 33333333-3333-4333-8333-333333333301
+                    full_name: Elena Rostova
+                    email: elena@example.com
+                    role: client
+                    created_at: '2026-12-20T12:05:00.000Z'
+                    updated_at: '2026-12-20T12:05:00.000Z'
+                  token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/auth/login:
+    post:
+      tags:
+        - Authentication
+      summary: Authenticate user and obtain JWT
+      description: Validates email and password against stored bcrypt hash and returns the user profile (without `password_hash`) plus a signed JWT Bearer token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: admin@flowdesk.io
+              password: Admin@FlowDesk2026!
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AuthPayload'
+              example:
+                success: true
+                message: Login successful
+                data:
+                  user:
+                    id: 11111111-1111-4111-8111-111111111101
+                    full_name: Alex Rivera
+                    email: admin@flowdesk.io
+                    role: admin
+                    created_at: '2026-12-20T10:00:00.000Z'
+                    updated_at: '2026-12-20T10:00:00.000Z'
+                  token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/auth/me:
+    get:
+      tags:
+        - Authentication
+      summary: Get authenticated user profile
+      description: Returns the currently authenticated user's profile (`admin` or `client`). Never exposes `password_hash`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Authenticated user retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          user:
+                            $ref: '#/components/schemas/User'
+              example:
+                success: true
+                message: Authenticated user retrieved successfully
+                data:
+                  user:
+                    id: 11111111-1111-4111-8111-111111111102
+                    full_name: Sarah Chen
+                    email: sarah.chen@acmecorp.com
+                    role: client
+                    created_at: '2026-12-20T10:00:00.000Z'
+                    updated_at: '2026-12-20T10:00:00.000Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/projects:
+    get:
+      tags:
+        - Projects
+      summary: List projects
+      description: |
+        Retrieves a paginated list of projects.
+        - **Admin**: Sees all projects and can optionally filter by `clientId`.
+        - **Client**: Sees only projects belonging to their own user ID (`clientId` query parameter is ignored/overridden with `req.user.id`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+        - name: status
+          in: query
+          description: Filter projects by status
+          schema:
+            $ref: '#/components/schemas/ProjectStatus'
+        - name: clientId
+          in: query
+          description: Filter projects by client UUID (effective for admin users only)
+          schema:
+            type: string
+            format: uuid
+        - name: sortBy
+          in: query
+          description: Field to sort by
+          schema:
+            type: string
+            enum:
+              - created_at
+              - updated_at
+              - due_date
+              - title
+              - progress_percentage
+              - status
+            default: created_at
+        - $ref: '#/components/parameters/SortOrderParam'
+      responses:
+        '200':
+          description: Projects retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          projects:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Project'
+                      meta:
+                        $ref: '#/components/schemas/PaginationMeta'
+              example:
+                success: true
+                message: Projects retrieved successfully
+                data:
+                  projects:
+                    - id: 22222222-2222-4222-8222-222222222201
+                      title: Acme E-Commerce Platform Redesign
+                      description: Full storefront UX overhaul, checkout optimization, and Stripe webhook integration.
+                      client_id: 11111111-1111-4111-8111-111111111102
+                      status: active
+                      start_date: '2026-10-01'
+                      due_date: '2027-01-31'
+                      progress_percentage: 50
+                      created_at: '2026-12-20T10:00:00.000Z'
+                      updated_at: '2026-12-20T10:00:00.000Z'
+                meta:
+                  page: 1
+                  limit: 10
+                  total: 1
+                  totalPages: 1
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags:
+        - Projects
+      summary: Create a new project (Admin only)
+      description: |
+        Creates a new project assigned to an existing client user.
+        `progress_percentage` is always initialized to `0` server-side and cannot be supplied in the request body.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProjectRequest'
+            example:
+              title: Q1 Customer Portal Refresh
+              description: Redesign client onboarding screens and analytics widgets.
+              client_id: 11111111-1111-4111-8111-111111111102
+              status: planning
+              start_date: '2026-12-22'
+              due_date: '2027-02-28'
+      responses:
+        '201':
+          description: Project created successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          project:
+                            $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/projects/{id}:
+    get:
+      tags:
+        - Projects
+      summary: Get project by ID
+      description: Returns a single project. Admins can view any project; clients can only view projects where `client_id === req.user.id`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      responses:
+        '200':
+          description: Project retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          project:
+                            $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    put:
+      tags:
+        - Projects
+      summary: Update a project (Admin only)
+      description: Updates project metadata, client assignment, status, or dates. At least one field must be provided. `progress_percentage` cannot be modified manually.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProjectRequest'
+            example:
+              status: active
+              due_date: '2027-03-15'
+      responses:
+        '200':
+          description: Project updated successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          project:
+                            $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags:
+        - Projects
+      summary: Delete a project (Admin only)
+      description: Permanently deletes a project and cascades to its tasks and task comments.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      responses:
+        '200':
+          description: Project deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+              example:
+                success: true
+                message: Project deleted successfully
+                data: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/projects/{id}/tasks:
+    get:
+      tags:
+        - Tasks
+      summary: List tasks for a project
+      description: Lists tasks belonging to the specified project. Enforces project ownership for client users (`403` if project belongs to another client).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/SearchParam'
+        - name: status
+          in: query
+          description: Filter tasks by status
+          schema:
+            $ref: '#/components/schemas/TaskStatus'
+        - name: priority
+          in: query
+          description: Filter tasks by priority
+          schema:
+            $ref: '#/components/schemas/TaskPriority'
+        - name: assigneeId
+          in: query
+          description: Filter tasks by assignee user UUID
+          schema:
+            type: string
+            format: uuid
+        - name: sortBy
+          in: query
+          description: Field to sort by
+          schema:
+            type: string
+            enum:
+              - created_at
+              - updated_at
+              - due_date
+              - priority
+              - status
+              - title
+            default: created_at
+        - $ref: '#/components/parameters/SortOrderParam'
+      responses:
+        '200':
+          description: Project tasks retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          tasks:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Task'
+                      meta:
+                        $ref: '#/components/schemas/PaginationMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags:
+        - Tasks
+      summary: Create a task in a project (Admin only)
+      description: Creates a new task under the specified project and automatically recalculates the parent project's `progress_percentage`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaskRequest'
+            example:
+              title: Implement Stripe webhook handler
+              description: Verify webhook signature and update invoice status on payment_intent.succeeded.
+              status: todo
+              priority: high
+              assignee_id: 11111111-1111-4111-8111-111111111101
+              due_date: '2027-01-15'
+      responses:
+        '201':
+          description: Task created successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          task:
+                            $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/tasks/{id}:
+    get:
+      tags:
+        - Tasks
+      summary: Get task by ID
+      description: Retrieves a single task. Admins can view any task; clients can only view tasks belonging to their own projects.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      responses:
+        '200':
+          description: Task retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          task:
+                            $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    put:
+      tags:
+        - Tasks
+      summary: Update a task (Admin only)
+      description: |
+        Updates a task's fields, validates any status transition against `TASK_STATUS_TRANSITIONS`, and recalculates the parent project's `progress_percentage`.
+        Note: `completed` tasks cannot transition directly back to `todo`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTaskRequest'
+            example:
+              status: in_progress
+              priority: urgent
+      responses:
+        '200':
+          description: Task updated successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          task:
+                            $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags:
+        - Tasks
+      summary: Delete a task (Admin only)
+      description: Deletes a task and recalculates the parent project's `progress_percentage`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      responses:
+        '200':
+          description: Task deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+              example:
+                success: true
+                message: Task deleted successfully
+                data: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/tasks/{id}/status:
+    patch:
+      tags:
+        - Tasks
+      summary: Update task status (Admin only)
+      description: |
+        Transitions a task's status after validating against allowed transitions:
+        - `todo` -> `todo`, `in_progress`, `in_review`, `completed`
+        - `in_progress` -> `todo`, `in_progress`, `in_review`, `completed`
+        - `in_review` -> `todo`, `in_progress`, `in_review`, `completed`
+        - `completed` -> `in_progress`, `in_review`, `completed`
+        Automatically recalculates the parent project's `progress_percentage`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTaskStatusRequest'
+            example:
+              status: completed
+      responses:
+        '200':
+          description: Task status updated successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          task:
+                            $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/tasks/{id}/comments:
+    get:
+      tags:
+        - Comments
+      summary: List comments on a task
+      description: Lists paginated comments ordered chronologically (`created_at ASC`), including sanitized `author` metadata (`id`, `full_name`, `email`, `role`). Clients may only view comments on tasks belonging to their own projects.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Task comments retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          comments:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/TaskComment'
+                      meta:
+                        $ref: '#/components/schemas/PaginationMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags:
+        - Comments
+      summary: Add a comment to a task
+      description: Posts a comment on a task. Both admins and owning clients can comment. `author_id` is always derived from the authenticated user's JWT.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaskCommentRequest'
+            example:
+              content: Looks great! Ready for staging review once the mobile layout check passes.
+      responses:
+        '201':
+          description: Comment added successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          comment:
+                            $ref: '#/components/schemas/TaskComment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/invoices:
+    get:
+      tags:
+        - Invoices
+      summary: List invoices
+      description: |
+        Retrieves paginated invoices after synchronizing stale `sent` invoices (`due_date < today UTC`) to `overdue`.
+        - **Admin**: Sees all invoices and can filter by `clientId` or `projectId`.
+        - **Client**: Sees only invoices where `client_id === req.user.id`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: search
+          in: query
+          description: Case-insensitive partial match against `invoice_number` (max 100 chars)
+          schema:
+            type: string
+            maxLength: 100
+        - name: status
+          in: query
+          description: Filter invoices by status
+          schema:
+            $ref: '#/components/schemas/InvoiceStatus'
+        - name: clientId
+          in: query
+          description: Filter by client UUID (effective for admin users only)
+          schema:
+            type: string
+            format: uuid
+        - name: projectId
+          in: query
+          description: Filter by project UUID
+          schema:
+            type: string
+            format: uuid
+        - name: sortBy
+          in: query
+          description: Field to sort by
+          schema:
+            type: string
+            enum:
+              - created_at
+              - issue_date
+              - due_date
+              - total_amount
+              - invoice_number
+              - status
+            default: created_at
+        - $ref: '#/components/parameters/SortOrderParam'
+      responses:
+        '200':
+          description: Invoices retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          invoices:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Invoice'
+                      meta:
+                        $ref: '#/components/schemas/PaginationMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    post:
+      tags:
+        - Invoices
+      summary: Create a new invoice (Admin only)
+      description: |
+        Creates an invoice with 1–200 line items.
+        `invoice_number` (e.g. `INV-2026-0001`), `line_total`, `subtotal`, `tax_amount`, and `total_amount` are calculated strictly server-side.
+        Supplying any computed field in the request body is rejected (`400 Bad Request`).
+        If `project_id` is supplied, the project must belong to `client_id`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvoiceRequest'
+            example:
+              client_id: 11111111-1111-4111-8111-111111111102
+              project_id: 22222222-2222-4222-8222-222222222201
+              issue_date: '2026-12-20'
+              due_date: '2027-01-19'
+              status: sent
+              tax_rate: 0.10
+              items:
+                - description: UX Design & Wireframes (40 hrs)
+                  quantity: 40
+                  unit_price: 125
+                - description: Frontend Implementation Sprint
+                  quantity: 1
+                  unit_price: 3500
+      responses:
+        '201':
+          description: Invoice created successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          invoice:
+                            $ref: '#/components/schemas/InvoiceWithItems'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/invoices/{id}:
+    get:
+      tags:
+        - Invoices
+      summary: Get invoice by ID with line items
+      description: Retrieves a single invoice including its `invoice_items`. Enforces ownership (`403` if client does not own the invoice) and synchronizes overdue status if applicable.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      responses:
+        '200':
+          description: Invoice retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          invoice:
+                            $ref: '#/components/schemas/InvoiceWithItems'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    put:
+      tags:
+        - Invoices
+      summary: Update an invoice (Admin only)
+      description: |
+        Updates an invoice and optionally replaces its line items.
+        - Rejects modifications to `paid` invoices with `409 Conflict` (`INVOICE_PAID_IMMUTABLE`).
+        - Validates any status transition against `INVOICE_STATUS_TRANSITIONS`.
+        - Recalculates `line_total`, `subtotal`, `tax_amount`, and `total_amount` server-side whenever `items` or `tax_rate` is provided.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateInvoiceRequest'
+            example:
+              due_date: '2027-01-31'
+              tax_rate: 0.10
+              items:
+                - description: UX Design & Wireframes (Revised)
+                  quantity: 45
+                  unit_price: 125
+      responses:
+        '200':
+          description: Invoice updated successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          invoice:
+                            $ref: '#/components/schemas/InvoiceWithItems'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    delete:
+      tags:
+        - Invoices
+      summary: Delete an invoice (Admin only)
+      description: Deletes an invoice and its line items. Paid invoices cannot be deleted (`409 Conflict` — `INVOICE_PAID_CANNOT_DELETE`).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      responses:
+        '200':
+          description: Invoice deleted successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                            format: uuid
+              example:
+                success: true
+                message: Invoice deleted successfully
+                data:
+                  id: 55555555-5555-4555-8555-555555555501
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/invoices/{id}/status:
+    patch:
+      tags:
+        - Invoices
+      summary: Update invoice status (Admin only)
+      description: |
+        Transitions an invoice status according to `INVOICE_STATUS_TRANSITIONS`:
+        - `draft` -> `draft`, `sent`, `paid`
+        - `sent` -> `sent`, `paid`, `overdue`, `draft`
+        - `overdue` -> `overdue`, `paid`, `sent`
+        - `paid` -> `paid` (terminal state)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/UuidIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateInvoiceStatusRequest'
+            example:
+              status: paid
+      responses:
+        '200':
+          description: Invoice status updated successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          invoice:
+                            $ref: '#/components/schemas/InvoiceWithItems'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/dashboard/stats:
+    get:
+      tags:
+        - Dashboard
+      summary: Get executive dashboard statistics (Admin only)
+      description: |
+        Returns aggregated project, task, and invoice metrics.
+        **Financial Reporting Rules**:
+        - `draft` invoices are intentionally excluded from `unpaid_invoices` and `total_unpaid_revenue` because drafts have not yet been issued/billed to clients.
+        - `sent` and `overdue` invoices represent billed unpaid receivables (with `sent` invoices past `due_date` counted as `overdue`).
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Dashboard statistics retrieved successfully
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/DashboardStats'
+              example:
+                success: true
+                message: Dashboard statistics retrieved successfully
+                data:
+                  total_projects: 4
+                  active_projects: 1
+                  completed_projects: 1
+                  pending_tasks: 2
+                  tasks_in_progress: 3
+                  tasks_awaiting_review: 1
+                  overdue_invoices: 1
+                  paid_invoices: 1
+                  unpaid_invoices: 2
+                  total_paid_revenue: 6600
+                  total_unpaid_revenue: 10120
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT obtained from `POST /api/auth/login` or `POST /api/auth/register`
+
+  parameters:
+    UuidIdParam:
+      name: id
+      in: path
+      required: true
+      description: Resource UUID
+      schema:
+        type: string
+        format: uuid
+    PageParam:
+      name: page
+      in: query
+      description: Page number (1-indexed)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitParam:
+      name: limit
+      in: query
+      description: Number of records per page (1-100)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 10
+    SearchParam:
+      name: search
+      in: query
+      description: Case-insensitive search query matched against title and description (max 200 chars)
+      schema:
+        type: string
+        maxLength: 200
+    SortOrderParam:
+      name: sortOrder
+      in: query
+      description: Sort direction
+      schema:
+        type: string
+        enum:
+          - asc
+          - desc
+        default: desc
+
+  schemas:
+    Role:
+      type: string
+      enum:
+        - admin
+        - client
+    ProjectStatus:
+      type: string
+      enum:
+        - planning
+        - active
+        - on_hold
+        - completed
+        - cancelled
+    TaskStatus:
+      type: string
+      enum:
+        - todo
+        - in_progress
+        - in_review
+        - completed
+    TaskPriority:
+      type: string
+      enum:
+        - low
+        - medium
+        - high
+        - urgent
+    InvoiceStatus:
+      type: string
+      enum:
+        - draft
+        - sent
+        - paid
+        - overdue
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+          example: Sarah Chen
+        email:
+          type: string
+          format: email
+          example: sarah.chen@acmecorp.com
+        role:
+          $ref: '#/components/schemas/Role'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CommentAuthor:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+          example: Alex Rivera
+        email:
+          type: string
+          format: email
+          example: admin@flowdesk.io
+        role:
+          $ref: '#/components/schemas/Role'
+
+    AuthPayload:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        token:
+          type: string
+          description: Signed JWT Bearer token
+
+    RegisterRequest:
+      type: object
+      required:
+        - full_name
+        - email
+        - password
+      additionalProperties: false
+      properties:
+        full_name:
+          type: string
+          minLength: 2
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: Must contain at least one uppercase letter, one lowercase letter, and one number.
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+
+    Project:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        client_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ProjectStatus'
+        start_date:
+          type: string
+          format: date
+          nullable: true
+        due_date:
+          type: string
+          format: date
+          nullable: true
+        progress_percentage:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 100
+          description: Server-computed percentage of completed tasks
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateProjectRequest:
+      type: object
+      required:
+        - title
+        - client_id
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 2
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 5000
+          nullable: true
+        client_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ProjectStatus'
+        start_date:
+          type: string
+          description: YYYY-MM-DD date or ISO 8601 datetime
+          nullable: true
+        due_date:
+          type: string
+          description: YYYY-MM-DD date or ISO 8601 datetime (must be >= start_date)
+          nullable: true
+
+    UpdateProjectRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 2
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 5000
+          nullable: true
+        client_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ProjectStatus'
+        start_date:
+          type: string
+          description: YYYY-MM-DD date or ISO 8601 datetime
+          nullable: true
+        due_date:
+          type: string
+          description: YYYY-MM-DD date or ISO 8601 datetime (must be >= start_date)
+          nullable: true
+
+    Task:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        assignee_id:
+          type: string
+          format: uuid
+          nullable: true
+        due_date:
+          type: string
+          format: date
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateTaskRequest:
+      type: object
+      required:
+        - title
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 2
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 5000
+          nullable: true
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        assignee_id:
+          type: string
+          format: uuid
+          nullable: true
+        due_date:
+          type: string
+          description: YYYY-MM-DD date or ISO 8601 datetime
+          nullable: true
+
+    UpdateTaskRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 2
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 5000
+          nullable: true
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        priority:
+          $ref: '#/components/schemas/TaskPriority'
+        assignee_id:
+          type: string
+          format: uuid
+          nullable: true
+        due_date:
+          type: string
+          description: YYYY-MM-DD date or ISO 8601 datetime
+          nullable: true
+
+    UpdateTaskStatusRequest:
+      type: object
+      required:
+        - status
+      additionalProperties: false
+      properties:
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+
+    TaskComment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        task_id:
+          type: string
+          format: uuid
+        author_id:
+          type: string
+          format: uuid
+        content:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        author:
+          $ref: '#/components/schemas/CommentAuthor'
+
+    CreateTaskCommentRequest:
+      type: object
+      required:
+        - content
+      additionalProperties: false
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 5000
+
+    InvoiceItemInput:
+      type: object
+      required:
+        - description
+        - quantity
+        - unit_price
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+          minLength: 1
+          maxLength: 500
+        quantity:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1000000
+        unit_price:
+          type: number
+          minimum: 0
+          maximum: 100000000
+
+    InvoiceItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoice_id:
+          type: string
+          format: uuid
+        description:
+          type: string
+        quantity:
+          type: number
+        unit_price:
+          type: number
+        line_total:
+          type: number
+          description: Server-computed `round(quantity * unit_price, 2)`
+        created_at:
+          type: string
+          format: date-time
+
+    Invoice:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        invoice_number:
+          type: string
+          example: INV-2026-0001
+        client_id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        issue_date:
+          type: string
+          format: date
+        due_date:
+          type: string
+          format: date
+        subtotal:
+          type: number
+        tax_amount:
+          type: number
+        total_amount:
+          type: number
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    InvoiceWithItems:
+      allOf:
+        - $ref: '#/components/schemas/Invoice'
+        - type: object
+          properties:
+            invoice_items:
+              type: array
+              items:
+                $ref: '#/components/schemas/InvoiceItem'
+
+    CreateInvoiceRequest:
+      type: object
+      required:
+        - client_id
+        - due_date
+        - items
+      additionalProperties: false
+      properties:
+        client_id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+          nullable: true
+        issue_date:
+          type: string
+          format: date
+          description: YYYY-MM-DD calendar date (defaults to current UTC date)
+        due_date:
+          type: string
+          format: date
+          description: YYYY-MM-DD calendar date (must be >= issue_date)
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        tax_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Optional decimal tax rate (0..1); defaults to server `TAX_RATE` env var
+        items:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/InvoiceItemInput'
+
+    UpdateInvoiceRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        client_id:
+          type: string
+          format: uuid
+        project_id:
+          type: string
+          format: uuid
+          nullable: true
+        issue_date:
+          type: string
+          format: date
+        due_date:
+          type: string
+          format: date
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+        tax_rate:
+          type: number
+          minimum: 0
+          maximum: 1
+        items:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/InvoiceItemInput'
+
+    UpdateInvoiceStatusRequest:
+      type: object
+      required:
+        - status
+      additionalProperties: false
+      properties:
+        status:
+          $ref: '#/components/schemas/InvoiceStatus'
+
+    DashboardStats:
+      type: object
+      properties:
+        total_projects:
+          type: integer
+        active_projects:
+          type: integer
+        completed_projects:
+          type: integer
+        pending_tasks:
+          type: integer
+        tasks_in_progress:
+          type: integer
+        tasks_awaiting_review:
+          type: integer
+        overdue_invoices:
+          type: integer
+        paid_invoices:
+          type: integer
+        unpaid_invoices:
+          type: integer
+          description: Count of `sent` and `overdue` invoices (excludes `draft`)
+        total_paid_revenue:
+          type: number
+        total_unpaid_revenue:
+          type: number
+          description: Sum of `total_amount` for `sent` and `overdue` invoices (excludes `draft`)
+
+    HealthPayload:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - degraded
+        service:
+          type: string
+          example: flowdesk-backend
+        environment:
+          type: string
+          example: development
+        timestamp:
+          type: string
+          format: date-time
+        uptimeSeconds:
+          type: integer
+        database:
+          type: object
+          properties:
+            status:
+              type: string
+              enum:
+                - connected
+                - disconnected
+            message:
+              type: string
+
+    PaginationMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 10
+        total:
+          type: integer
+          example: 25
+        totalPages:
+          type: integer
+          example: 3
+
+    ApiResponse:
+      type: object
+      required:
+        - success
+        - message
+        - data
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+        data:
+          nullable: true
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    ValidationErrorDetail:
+      type: object
+      properties:
+        field:
+          type: string
+          example: email
+        message:
+          type: string
+          example: Must be a valid email address
+
+    ErrorResponse:
+      type: object
+      required:
+        - success
+        - message
+        - error
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+        error:
+          type: object
+          required:
+            - code
+          properties:
+            code:
+              type: string
+            details:
+              type: array
+              items:
+                $ref: '#/components/schemas/ValidationErrorDetail'
+
+  responses:
+    BadRequest:
+      description: Validation failed, malformed JSON, invalid date range, or invalid state transition
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Validation failed
+            error:
+              code: VALIDATION_ERROR
+              details:
+                - field: body.due_date
+                  message: due_date must be greater than or equal to start_date
+    Unauthorized:
+      description: Missing, invalid, or expired JWT token or invalid login credentials
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Missing or invalid Authorization header
+            error:
+              code: MISSING_TOKEN
+    Forbidden:
+      description: Authenticated user lacks required role or does not own the requested resource
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Access denied. Required role is admin
+            error:
+              code: INSUFFICIENT_ROLE
+    NotFound:
+      description: Requested resource was not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Project not found
+            error:
+              code: PROJECT_NOT_FOUND
+    Conflict:
+      description: Conflict with current resource state (e.g., duplicate email or modifying/deleting a paid invoice)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Paid invoices cannot be modified
+            error:
+              code: INVOICE_PAID_IMMUTABLE
+    TooManyRequests:
+      description: Rate limit exceeded for this IP address
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Too many requests from this IP, please try again later.
+            error:
+              code: RATE_LIMIT_EXCEEDED
+    InternalServerError:
+      description: Unexpected internal server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Internal server error
+            error:
+              code: INTERNAL_ERROR
