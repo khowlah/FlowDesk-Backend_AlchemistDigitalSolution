@@ -85,6 +85,15 @@ export function createApp(options = {}) {
     }
   });
 
+  app.get('/', (_req, res) => {
+    return ApiResponse.ok(res, 'FlowDesk Backend API is running', {
+      service: 'flowdesk-backend',
+      status: 'ok',
+      health: '/health',
+      docs: '/docs'
+    });
+  });
+
   app.get('/health', async (_req, res) => {
     const dbStatus = { status: 'connected' };
     let isHealthy = true;

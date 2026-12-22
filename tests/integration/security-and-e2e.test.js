@@ -364,4 +364,17 @@ describe('FlowDesk End-to-End & Security Integration Tests', () => {
       assert.equal(res.body.error.code, 'NOT_FOUND');
     }
   });
+
+  it('responds 200 on GET / and HEAD / for Render default probes and 404 on unknown routes', async () => {
+    const rootGet = await request(app).get('/');
+    assert.equal(rootGet.status, 200);
+    assert.equal(rootGet.body.success, true);
+
+    const rootHead = await request(app).head('/');
+    assert.equal(rootHead.status, 200);
+
+    const missing = await request(app).get('/api/does-not-exist');
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.code, 'ROUTE_NOT_FOUND');
+  });
 });
