@@ -767,6 +767,17 @@ BEGIN
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    GRANT USAGE ON SCHEMA public TO service_role;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON
+      public.users,
+      public.projects,
+      public.tasks,
+      public.task_comments,
+      public.invoices,
+      public.invoice_items
+    TO service_role;
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
+    GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
     GRANT EXECUTE ON FUNCTION public.get_dashboard_stats() TO service_role;
     GRANT EXECUTE ON FUNCTION public.create_invoice_with_items(TEXT, UUID, UUID, DATE, DATE, TEXT, NUMERIC, JSONB) TO service_role;
     GRANT EXECUTE ON FUNCTION public.replace_invoice_items(UUID, NUMERIC, JSONB) TO service_role;

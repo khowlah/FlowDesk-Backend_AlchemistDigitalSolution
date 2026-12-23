@@ -61,6 +61,15 @@ export function loadEnv(rawEnv = process.env) {
       );
     }
     data.SUPABASE_URL = data.SUPABASE_URL.replace(/\/+$/, '');
+
+    for (const keyName of ['SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_ANON_KEY']) {
+      const val = data[keyName];
+      if (val && /[^\x20-\x7E]/.test(val)) {
+        throw new Error(
+          `${keyName} contains non-ASCII or masked characters (such as '•'). Click Reveal in Supabase Dashboard before copying the API key.`
+        );
+      }
+    }
   }
 
   const corsOrigins = data.CORS_ORIGIN.split(',')
