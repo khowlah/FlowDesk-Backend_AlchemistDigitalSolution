@@ -53,6 +53,14 @@ export function loadEnv(rawEnv = process.env) {
         `Missing required environment variables: ${missing.join(', ')}. Check .env against .env.example.`
       );
     }
+
+    const parsedSupabaseUrl = new URL(data.SUPABASE_URL);
+    if (parsedSupabaseUrl.hostname.startsWith('db.') && parsedSupabaseUrl.hostname.endsWith('.supabase.co')) {
+      throw new Error(
+        `SUPABASE_URL (${parsedSupabaseUrl.hostname}) points to the PostgreSQL database host instead of the Supabase REST API URL. Use https://<project-ref>.supabase.co.`
+      );
+    }
+    data.SUPABASE_URL = data.SUPABASE_URL.replace(/\/+$/, '');
   }
 
   const corsOrigins = data.CORS_ORIGIN.split(',')

@@ -98,12 +98,21 @@ export function createApp(options = {}) {
     const dbStatus = { status: 'connected' };
     let isHealthy = true;
 
+    const controller = new AbortController();
+    let timeoutId;
+
     try {
-      const dbCheck = supabase
+      let dbCheck = supabase
         .from('users')
         .select('id', { count: 'exact', head: true });
+      if (typeof dbCheck?.abortSignal === 'function') {
+        dbCheck = dbCheck.abortSignal(controller.signal);
+      }
       const timeoutPromise = new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('Database health check timed out')), 5000);
+        timeoutId = setTimeout(() => {
+          controller.abort();
+          reject(new Error('Database health check timed out'));
+        }, 5000);
       });
       const { error } = await Promise.race([dbCheck, timeoutPromise]);
       if (error) {
@@ -115,6 +124,19 @@ export function createApp(options = {}) {
       isHealthy = false;
       dbStatus.status = 'disconnected';
       dbStatus.message = err.message || 'Database connection unavailable';
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!isHealthy && !env.isTest) {
+      console.error(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          event: 'health_check_failed',
+          supabaseHost: env.SUPABASE_URL ? new URL(env.SUPABASE_URL).hostname : null,
+          message: dbStatus.message
+        })
+      );
     }
 
     const payload = {
