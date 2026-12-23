@@ -38,10 +38,9 @@ FlowDesk follows a strict layered modular architecture separating HTTP transport
 
 ## 3. Database Migration Status
 
-- **SQL Files & Migrations:** **COMPLETED** (`supabase/schema.sql`, `supabase/migrations/202612200001_initial_schema.sql`, `202612200002_triggers_and_functions.sql`, `202612200003_rls_and_security.sql`, `202612200004_harden_security_definer.sql`, `supabase/seed.sql`).
-- **Live Supabase Deployment:** **VERIFIED** — All 4 migrations (`initial_schema`, `triggers_and_functions`, `rls_and_security`, `harden_security_definer`) and `seed.sql` were executed against Supabase project **`ohpprmjpigcjejdpinwx`** (`https://ohpprmjpigcjejdpinwx.supabase.co`, PostgreSQL 17, `eu-west-1`).
+- **SQL Files & Migrations:** **COMPLETED** (`supabase/schema.sql`, `supabase/migrations/202612200001_initial_schema.sql`, `202612200002_triggers_and_functions.sql`, `202612200003_rls_and_security.sql`, `202612200004_harden_security_definer.sql`, `202612200005_grant_service_role_privileges.sql`, `supabase/seed.sql`).
+- **Live Supabase Deployment:** **VERIFIED** — All 5 migrations (`initial_schema`, `triggers_and_functions`, `rls_and_security`, `harden_security_definer`, `grant_service_role_privileges`) and `seed.sql` were executed against Supabase project **`ohpprmjpigcjejdpinwx`** (`https://ohpprmjpigcjejdpinwx.supabase.co`, PostgreSQL 17, `eu-west-1`).
   - Verified all 6 tables (`users`: 3 rows, `projects`: 4 rows, `tasks`: 10 rows, `task_comments`: 6 rows, `invoices`: 4 rows, `invoice_items`: 9 rows), 24 indexes, automatic `progress_percentage` trigger (`25.00%` / `100.00%`), `get_dashboard_stats()` RPC (`total_paid_revenue: 4400`, `total_unpaid_revenue: 8811`), and **0 Security Advisor lints**.
-  - *Remaining backend config:* Copy `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` from the Supabase Dashboard into local `.env` / Render environment variables so the Express server connects directly.
 
 ---
 
@@ -62,13 +61,21 @@ FlowDesk follows a strict layered modular architecture separating HTTP transport
 
 Executed via `npm test` (`node --import ./tests/helpers/testEnv.js --test tests/**/*.test.js`) using Node.js Test Runner + Supertest against the full Express application and a stateful in-memory Supabase mock (`tests/helpers/mockSupabase.js`):
 
-- **Total Tests:** 34
+- **Total Tests:** 35
 - **Suites:** 9
-- **Passed:** 34
+- **Passed:** 35
 - **Failed:** 0
 - **Skipped / Cancelled:** 0
 
-**Important Distinction:** All 34 automated HTTP/integration/security tests verified the real Express router, middleware, Zod schemas, JWT/bcrypt auth, RBAC, financial math, progress calculation, and error handling against the **in-memory Supabase mock**. Live end-to-end tests against an actual remote Supabase PostgreSQL database are **NOT EXECUTED / NEEDS CONFIGURATION** until Supabase credentials are provided.
+**Live Production Smoke Verification (`https://flowdesk-backend-o9jp.onrender.com`):**
+- `GET /` -> `200` (with `Access-Control-Allow-Origin: http://localhost:3000`)
+- `GET /health` -> `200` (`database.status: "connected"`)
+- `GET /docs/` & `GET /docs/openapi.json` -> `200`
+- `GET /api/auth/me` (unauthenticated) -> `401 MISSING_TOKEN`
+- `POST /api/auth/login` (Admin `admin@flowdesk.io`) -> `200`
+- `GET /api/auth/me`, `GET /api/projects`, `GET /api/invoices`, `GET /api/dashboard/stats` (Admin) -> `200`
+- `POST /api/auth/login` (Client `sarah.chen@acmecorp.com`) -> `200`
+- `GET /api/dashboard/stats` (Client) -> `403 INSUFFICIENT_ROLE`
 
 ---
 
@@ -86,22 +93,20 @@ Executed via `npm test` (`node --import ./tests/helpers/testEnv.js --test tests/
 
 ## 7. Known Limitations
 
-1. While the live Supabase PostgreSQL database (`ohpprmjpigcjejdpinwx`) is migrated, seeded, and verified via SQL/RPC, the local Node.js Express server's `.env` file does not have `SUPABASE_SERVICE_ROLE_KEY` populated yet (the MCP server intentionally does not expose `service_role` keys).
-2. GitHub remote push (`FlowDesk-Backend_AlchemistDigitalSolution`) and Render cloud deployment have not been executed because `gh` / `render` CLIs and account credentials are not configured in this workspace.
-3. Minor status-code difference between services when an admin references a nonexistent `client_id`: `projectsService` returns `400 CLIENT_NOT_FOUND` while `invoicesService` returns `404 CLIENT_NOT_FOUND`.
+1. Local `.env` still uses the `PASTE_YOUR_SERVICE_ROLE_KEY_HERE` placeholder until populated locally if running on `localhost:5000`; production on Render is configured and verified live.
+2. Minor status-code difference between services when an admin references a nonexistent `client_id`: `projectsService` returns `400 CLIENT_NOT_FOUND` while `invoicesService` returns `404 CLIENT_NOT_FOUND`.
 
 ---
 
 ## 8. Remaining Manual Configuration
 
-1. **Local / Render Environment:** Copy `SUPABASE_URL` (`https://ohpprmjpigcjejdpinwx.supabase.co`), `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` from Supabase Dashboard -> Project Settings -> API into `.env` (for local run) and Render environment variables.
-2. **GitHub:** Create public repository `FlowDesk-Backend_AlchemistDigitalSolution`, add remote `origin`, and push `main`.
-3. **Render:** Connect the GitHub repository using `render.yaml` (Blueprint) or a Web Service (`npm ci` / `npm start`, health check `/health`), configure the environment variables, then verify `GET /health` and `GET /docs`.
+1. **Security Hygiene (Recommended):** Because a `sb_secret_...` key was pasted in chat during troubleshooting, rotate/generate a fresh Secret key in Supabase Dashboard -> Project Settings -> API and update `SUPABASE_SERVICE_ROLE_KEY` in Render Environment.
+2. **CORS Production Origin:** Update `CORS_ORIGIN` in Render Environment to include your deployed FlowDesk frontend production URL once ready.
 
 ---
 
 ## 9. URLs & Deployment Status
 
-- **GitHub Repository URL:** `NEEDS CONFIGURATION` — Local Git repository initialized and committed cleanly; awaiting GitHub CLI/token or manual `git remote add origin` + `git push`.
-- **Live API URL:** `NEEDS CONFIGURATION` — Not yet deployed to Render.
-- **Swagger Documentation URL:** `http://localhost:5000/docs` locally (verified functional in app); live URL `NEEDS CONFIGURATION` pending Render deployment.
+- **GitHub Repository URL:** **VERIFIED** — `https://github.com/khowlah/FlowDesk-Backend_AlchemistDigitalSolution`
+- **Live API URL:** **VERIFIED** — `https://flowdesk-backend-o9jp.onrender.com` (`GET /health` -> `200`, `database.status: "connected"`)
+- **Swagger Documentation URL:** **VERIFIED** — `https://flowdesk-backend-o9jp.onrender.com/docs` (`GET /docs/openapi.json` -> `200`)

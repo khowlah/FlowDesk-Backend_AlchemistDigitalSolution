@@ -65,14 +65,14 @@ Statuses: `NOT STARTED` | `IN PROGRESS` | `IMPLEMENTED` | `TESTED` | `VERIFIED` 
 
 | ID | Requirement | Status | Notes / Evidence |
 |----|-------------|--------|------------------|
-| QA-01 | Auth, RBAC, Projects, Tasks, Comments, Invoices, Dashboard & Security tests | VERIFIED | 34/34 tests across 9 suites passed (`npm test`) against stateful in-memory Supabase mock |
-| QA-02 | Live end-to-end tests against deployed Supabase instance | VERIFIED | Verified schema, triggers (`progress_percentage`), `get_dashboard_stats()` RPC, and relational queries via `execute_sql`; local Express `.env` still needs `SUPABASE_SERVICE_ROLE_KEY` for Node HTTP E2E against remote DB |
+| QA-01 | Auth, RBAC, Projects, Tasks, Comments, Invoices, Dashboard & Security tests | VERIFIED | 35/35 tests across 9 suites passed (`npm test`) against stateful in-memory Supabase mock |
+| QA-02 | Live end-to-end tests against deployed Supabase & Render instances | VERIFIED | Verified live on `https://flowdesk-backend-o9jp.onrender.com` (`/health`, `/docs`, `/api/auth/login`, `/api/auth/me`, `/api/projects`, `/api/invoices`, `/api/dashboard/stats`, RBAC 403) |
 
 ## 8. Documentation & Deployment (Agent 9)
 
 | ID | Requirement | Status | Notes / Evidence |
 |----|-------------|--------|------------------|
-| DOC-01 | Interactive Swagger UI at `/docs` + `docs/openapi.yaml` | VERIFIED | OpenAPI 3.0.3 parsed cleanly (14 paths, 24 operations, 32 schemas) |
-| DOC-02 | Comprehensive `README.md` with demo credentials & setup guide | VERIFIED | All 19 required sections included |
-| DOC-03 | Render configuration (`render.yaml`) & `docs/FINAL-REPORT.md` | IMPLEMENTED | `render.yaml` & report ready; live Render deploy `NEEDS CONFIGURATION` |
-| GIT-01 | Local Git repository prepared & secret-scanned (`FlowDesk-Backend_AlchemistDigitalSolution`) | IN PROGRESS | Local repo & commit ready; remote push requires GitHub auth |
+| DOC-01 | Interactive Swagger UI at `/docs` + `docs/openapi.yaml` | VERIFIED | Live at `https://flowdesk-backend-o9jp.onrender.com/docs` (OpenAPI 3.0.3, 14 paths, 24 operations) |
+| DOC-02 | Comprehensive `README.md` with demo credentials & setup guide | VERIFIED | All 19 required sections included with live URLs |
+| DOC-03 | Render configuration (`render.yaml`) & `docs/FINAL-REPORT.md` | VERIFIED | Live deployment verified (`https://flowdesk-backend-o9jp.onrender.com/health` -> `200`) |
+| GIT-01 | GitHub repository (`FlowDesk-Backend_AlchemistDigitalSolution`) | VERIFIED | Pushed to `https://github.com/khowlah/FlowDesk-Backend_AlchemistDigitalSolution` (`main`) |

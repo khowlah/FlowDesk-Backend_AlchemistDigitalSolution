@@ -478,9 +478,9 @@ FlowDesk includes a [`render.yaml`](render.yaml) Blueprint specification for Ren
 
 ## 18. Live API URL Status
 
-- **Status**: **Pending Render deployment (not yet deployed)**.
+- **Status**: **Live & Verified on Render** (`GET /health` returns HTTP `200` with `database.status: "connected"`).
+- **Live Render URL**: `https://flowdesk-backend-o9jp.onrender.com`
 - **Local Development URL**: `http://localhost:5000`
-- **Expected Render URL (once deployed via Blueprint)**: `https://flowdesk-backend.onrender.com`
 
 ---
 
@@ -488,7 +488,7 @@ FlowDesk includes a [`render.yaml`](render.yaml) Blueprint specification for Ren
 
 Interactive Swagger UI and the raw OpenAPI 3.0.3 JSON spec are served directly by Express (`src/app.js`) from `docs/openapi.yaml`:
 
+- **Live Swagger UI**: `https://flowdesk-backend-o9jp.onrender.com/docs`
+- **Live OpenAPI JSON**: `https://flowdesk-backend-o9jp.onrender.com/docs/openapi.json`
 - **Local Swagger UI**: `http://localhost:5000/docs`
 - **Local OpenAPI JSON**: `http://localhost:5000/docs/openapi.json`
-- **Deployed Swagger UI (pending Render deployment)**: `https://flowdesk-backend.onrender.com/docs`
-- **Deployed OpenAPI JSON (pending Render deployment)**: `https://flowdesk-backend.onrender.com/docs/openapi.json`
