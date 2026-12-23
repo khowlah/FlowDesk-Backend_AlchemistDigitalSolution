@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { env } from './env.js';
+import { ipv4Fetch } from '../utils/ipv4Fetch.js';
 
 let activeClient = null;
 
@@ -12,6 +13,9 @@ function createDefaultClient() {
     auth: {
       autoRefreshToken: false,
       persistSession: false
+    },
+    global: {
+      fetch: ipv4Fetch
     }
   });
 }

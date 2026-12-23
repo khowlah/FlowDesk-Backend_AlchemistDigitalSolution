@@ -112,7 +112,7 @@ export function createApp(options = {}) {
         timeoutId = setTimeout(() => {
           controller.abort();
           reject(new Error('Database health check timed out'));
-        }, 5000);
+        }, 8000);
       });
       const { error } = await Promise.race([dbCheck, timeoutPromise]);
       if (error) {
@@ -123,7 +123,7 @@ export function createApp(options = {}) {
     } catch (err) {
       isHealthy = false;
       dbStatus.status = 'disconnected';
-      dbStatus.message = err.message || 'Database connection unavailable';
+      dbStatus.message = err.cause?.code ? `${err.message} (${err.cause.code})` : (err.message || 'Database connection unavailable');
     } finally {
       clearTimeout(timeoutId);
     }
