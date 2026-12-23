@@ -99,9 +99,13 @@ export function createApp(options = {}) {
     let isHealthy = true;
 
     try {
-      const { error } = await supabase
+      const dbCheck = supabase
         .from('users')
         .select('id', { count: 'exact', head: true });
+      const timeoutPromise = new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('Database health check timed out')), 5000);
+      });
+      const { error } = await Promise.race([dbCheck, timeoutPromise]);
       if (error) {
         isHealthy = false;
         dbStatus.status = 'disconnected';
